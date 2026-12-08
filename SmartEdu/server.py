@@ -293,6 +293,23 @@ def video_job_create(c,account_id,data):
               (job_id,account_id,provider_id,polling_url,topic,prompt,result.get('status','pending'),result.get('progress')))
     return {'id':job_id,'status':result.get('status','pending'),'topic':topic,'duration':duration}
 
+def video_storyboard(c,data):
+    topic=short(data.get('topic'),180);subject=short(data.get('subject','Желілік бағдарламалау'),120)
+    goal=short(data.get('goal',''),500);language=short(data.get('language','Қазақша'),40)
+    refs=search(c,topic+' '+goal,data.get('source','all'))
+    context=' '.join(x['text'] for x in refs)[:1800]
+    prompt=(f'Жауапты JSON ғана бер: {{"scenes":[{{"title":"...","text":"...","visual":"..."}}]}}. '
+      f'{language} тілінде осы тақырыпқа 6 қысқа оқу видео көрінісін жаса. Пән: {subject}. Тақырып: {topic}. '
+      f'Мақсат: {goal}. Әр text 1-2 сөйлем, visual нақты қарапайым көрініс. Ойдан дерек қоспа; дерек жеткіліксіз болса, жалпы түсіндір. Материал: {context}')
+    raw=ai(prompt,700)
+    try:
+        data=json.loads(raw[raw.index('{'):raw.rindex('}')+1]);scenes=data['scenes']
+        if len(scenes)!=6:raise ValueError()
+        scenes=[{'title':short(x['title'],80),'text':short(x['text'],400),'visual':short(x['visual'],160)} for x in scenes]
+    except (ValueError,KeyError,TypeError):
+        scenes=[{'title':f'{topic}: {i+1}-кезең','text':f'{goal or topic}. Бұл көріністе негізгі ұғымды мысал арқылы қарастырамыз.','visual':f'{subject} сызбасы'} for i in range(6)]
+    return {'scenes':scenes,'topic':topic,'language':language,'mode':'ai' if raw else 'offline'}
+
 def video_job_status(c,account_id,job_id):
     job=c.execute('SELECT * FROM video_jobs WHERE id=? AND account_id=?',(job_id,account_id)).fetchone()
     if not job:return None
@@ -499,6 +516,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/video-create':
             result=video_job_create(c,self.user['id'],b)
             return self.send(202,result)
+        elif path=='/api/video-storyboard':
+            return self.send(200,video_storyboard(c,b))
         elif path=='/api/chat':
             q=short(b['question'],1200); refs=search(c,q,b['source'])
             raw=ai('Студенттің сұрағына қазақша түсінікті жауап бер. Егер төменде материал берілсе, фактілерді соған байла; дерек жетпесе, оны ашық айт.\nСұрақ: '+q+'\nОқу материалынан табылған үзінділер: '+json.dumps(refs,ensure_ascii=False))

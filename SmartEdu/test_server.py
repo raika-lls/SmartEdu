@@ -20,6 +20,9 @@ import server
 
 class SmartEduSmokeTests(unittest.TestCase):
     def setUp(self):
+        self.original_ai=server.ai
+        if self._testMethodName=='test_orders_of_work_are_saved_for_each_user_and_fk_enforced':
+            server.ai=lambda *args,**kwargs:''
         self.temp=tempfile.TemporaryDirectory(prefix='smartedu-case-')
         server.DATA=Path(self.temp.name)
         server.init()
@@ -31,6 +34,7 @@ class SmartEduSmokeTests(unittest.TestCase):
 
     def tearDown(self):
         self.http.shutdown();self.http.server_close();self.thread.join(timeout=2);self.temp.cleanup()
+        server.ai=self.original_ai
 
     def call(self,client,path,body=None,method=None):
         opener=self.clients.setdefault(client,urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())))
@@ -75,6 +79,7 @@ class SmartEduSmokeTests(unittest.TestCase):
 
     def test_study_chat_uses_openai_compatible_free_router(self):
         old_urlopen=server.urllib.request.urlopen
+        old_openai=server.OpenAI
         names=('OPENROUTER_API_KEY','LLM_API_KEY','LLM_BASE_URL','LLM_MODEL','SMARTEDU_MODEL_URL','SMARTEDU_MODEL')
         old_env={name:os.environ.get(name) for name in names}
         class Reply:
@@ -94,13 +99,31 @@ class SmartEduSmokeTests(unittest.TestCase):
             os.environ.pop('LLM_API_KEY',None);os.environ.pop('LLM_MODEL',None)
             os.environ['OPENROUTER_API_KEY']='test-key'
             os.environ['LLM_BASE_URL']='https://openrouter.ai/api/v1'
+            server.OpenAI=None
             server.urllib.request.urlopen=fake_urlopen
             self.assertEqual(server.ai('Клиент пен серверді түсіндір.'),'Қысқаша түсіндірме.')
         finally:
             server.urllib.request.urlopen=old_urlopen
+            server.OpenAI=old_openai
             for name,value in old_env.items():
                 if value is None:os.environ.pop(name,None)
                 else:os.environ[name]=value
+
+    def test_student_can_generate_video_scenes_for_local_webm_renderer(self):
+        self.assertEqual(self.register('video-student','video@student.edu')[0],201)
+        old_ai=server.ai
+        scenes={'scenes':[{'title':f'Көрініс {i+1}','text':'Клиент серверге сұрау жібереді.','visual':'Сұрау сызбасы'} for i in range(6)]}
+        server.ai=lambda *args,**kwargs:json.dumps(scenes,ensure_ascii=False)
+        try:
+            status,result=self.call('video-student','/api/video-storyboard',{
+                'topic':'Клиент пен сервер','subject':'Информатика','goal':'Сұраудың жолын түсіну.',
+                'language':'Қазақша','source':'all'})
+            self.assertEqual(status,200)
+            self.assertEqual(len(result['scenes']),6)
+            self.assertEqual(result['mode'],'ai')
+            self.assertEqual(result['scenes'][0]['title'],'Көрініс 1')
+        finally:
+            server.ai=old_ai
 
     def test_orders_of_work_are_saved_for_each_user_and_fk_enforced(self):
         self.assertEqual(self.login_teacher()[0],200)
