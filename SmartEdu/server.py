@@ -616,8 +616,30 @@ def launch_local_model():
     except OSError:
         pass
 
+def open_database_viewer():
+    database=DATA/'course.sqlite'
+    candidates=[]
+    configured=os.environ.get('DB_BROWSER_PATH')
+    if configured:candidates.append(Path(configured))
+    for variable in ('PROGRAMFILES(X86)','PROGRAMFILES'):
+        folder=os.environ.get(variable)
+        if folder:candidates.append(Path(folder)/'DB Browser for SQLite'/'DB Browser for SQLite.exe')
+    local=os.environ.get('LOCALAPPDATA')
+    if local:candidates.append(Path(local)/'Programs'/'DB Browser for SQLite'/'DB Browser for SQLite.exe')
+    viewer=next((path for path in candidates if path.is_file()),None)
+    if not viewer:
+        print('DB Browser for SQLite не найден. База создана: '+str(database),flush=True)
+        return
+    try:
+        subprocess.Popen([str(viewer),str(database)],cwd=str(viewer.parent),
+                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        print('SQLite база открыта: '+str(database),flush=True)
+    except OSError as error:
+        print(f'Не удалось открыть DB Browser for SQLite: {error}',flush=True)
+
 if __name__=='__main__':
     init()
+    if '--open-database' in sys.argv:open_database_viewer()
     port=int(os.environ.get('SMARTEDU_PORT','8764'))
     url=f'http://127.0.0.1:{port}/'
     try: server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
