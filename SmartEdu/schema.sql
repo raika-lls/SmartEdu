@@ -80,3 +80,20 @@ CREATE TABLE IF NOT EXISTS meeting_participants (
     PRIMARY KEY (meeting_id, account_id)
 );
 CREATE INDEX IF NOT EXISTS meeting_participants_account ON meeting_participants(account_id, meeting_id);
+
+-- Each generated educational video belongs to its student account.
+CREATE TABLE IF NOT EXISTS video_jobs (
+    id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    provider_job_id TEXT NOT NULL UNIQUE,
+    polling_url TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'in_progress', 'completed', 'failed', 'cancelled', 'expired')),
+    progress REAL,
+    result_url TEXT,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS video_jobs_owner ON video_jobs(account_id, created_at DESC);

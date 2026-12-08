@@ -48,6 +48,10 @@ class SmartEduSmokeTests(unittest.TestCase):
     def register(self,client,email,role='student',name='Student'):
         return self.call(client,'/api/register',{'email':email,'password':'Testing12345','role':role,'name':name})
 
+    def login_teacher(self,client='teacher'):
+        return self.call(client,'/api/login',{'role':'teacher','email':server.TEACHER_EMAIL,
+                                               'password':server.TEACHER_PASSWORD})
+
     def test_email_format_duplicate_and_login(self):
         for email in ('di@jajagsjk','letters only','random@@mail.com','a@localhost','a@domain.1','a@-bad.com'):
             with self.subTest(email=email):
@@ -58,10 +62,48 @@ class SmartEduSmokeTests(unittest.TestCase):
         self.assertEqual(self.call('login','/api/login',{'role':'student','email':'RAIKA-LLS@MAIL.COM','password':'Testing12345'})[0],200)
         self.assertEqual(self.call('wrong-role','/api/login',{'role':'teacher','email':'raika-lls@mail.com','password':'Testing12345'})[0],401)
         with server.db() as c:
-            self.assertEqual(c.execute('SELECT COUNT(*) FROM accounts').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM accounts').fetchone()[0],2)
+
+    def test_fixed_teacher_login_is_seeded_once_and_teacher_signup_is_closed(self):
+        self.assertEqual(self.login_teacher()[0],200)
+        self.assertEqual(self.register('attacker','someone@school.edu','teacher','Another teacher')[0],403)
+        server.init()
+        self.assertEqual(self.login_teacher('teacher-after-restart')[0],200)
+        with server.db() as c:
+            row=c.execute('SELECT email,role FROM accounts WHERE email=?',(server.TEACHER_EMAIL,)).fetchone()
+            self.assertEqual((row['email'],row['role']),(server.TEACHER_EMAIL,'teacher'))
+
+    def test_study_chat_uses_openai_compatible_free_router(self):
+        old_urlopen=server.urllib.request.urlopen
+        names=('OPENROUTER_API_KEY','LLM_API_KEY','LLM_BASE_URL','LLM_MODEL','SMARTEDU_MODEL_URL','SMARTEDU_MODEL')
+        old_env={name:os.environ.get(name) for name in names}
+        class Reply:
+            def __init__(self,payload):self.payload=json.dumps(payload).encode('utf-8')
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,*args):return self.payload
+        def fake_urlopen(request,timeout=0):
+            if request.full_url.endswith('/models'):
+                self.assertEqual(request.get_header('Authorization'),'Bearer test-key')
+                return Reply({'data':[{'id':'free-model'}]})
+            body=json.loads(request.data.decode('utf-8'))
+            self.assertEqual(body['model'],'openrouter/free')
+            self.assertEqual(request.get_header('Authorization'),'Bearer test-key')
+            return Reply({'choices':[{'message':{'content':'Қысқаша түсіндірме.'}}]})
+        try:
+            os.environ.pop('LLM_API_KEY',None);os.environ.pop('LLM_MODEL',None)
+            os.environ['OPENROUTER_API_KEY']='test-key'
+            os.environ['LLM_BASE_URL']='https://openrouter.ai/api/v1'
+            server.urllib.request.urlopen=fake_urlopen
+            self.assertEqual(server.ai('Клиент пен серверді түсіндір.'),'Қысқаша түсіндірме.')
+        finally:
+            server.urllib.request.urlopen=old_urlopen
+            for name,value in old_env.items():
+                if value is None:os.environ.pop(name,None)
+                else:os.environ[name]=value
 
     def test_orders_of_work_are_saved_for_each_user_and_fk_enforced(self):
-        self.assertEqual(self.register('teacher','teacher@school.edu','teacher','Teacher')[0],201)
+        self.assertEqual(self.login_teacher()[0],200)
         self.assertEqual(self.register('one','one@student.edu','student','One')[0],201)
         task={'source':'lec','title':'Client and server','body':'Explain the request flow.','kind':'Жазба жұмысы','options':[],'correct':0}
         self.assertEqual(self.call('teacher','/api/task',task)[0],200)
@@ -89,7 +131,7 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT COUNT(*) FROM sessions').fetchone()[0],0)
 
     def test_meeting_participation_is_per_student_and_joined_to_accounts(self):
-        self.assertEqual(self.register('teacher','teacher@school.edu','teacher','Teacher')[0],201)
+        self.assertEqual(self.login_teacher()[0],200)
         self.assertEqual(self.call('teacher','/api/meeting/open',{'title':'Study session','minutes':1,'prompt':'Give an example.'})[0],200)
         self.assertEqual(self.register('student','student@school.edu','student','Student')[0],201)
         meeting=self.call('student','/api/state')[1]['meetings'][0]
@@ -101,16 +143,63 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(participants[0]['response'],'A browser sends a request.')
             self.assertEqual({row['table'] for row in c.execute('PRAGMA foreign_key_list(meeting_participants)')},{'meetings','accounts'})
 
-    def test_video_script_always_returns_seven_scenes(self):
-        old_ai=server.ai;server.ai=lambda *args:''
+    def test_video_request_is_saved_to_account_and_can_be_polled(self):
+        self.assertEqual(self.register('video-student','video@student.edu')[0],201)
+        old_ai,old_request=server.ai,server.openrouter_request
+        server.ai=lambda *args:'A short educational animation about client and server requests.'
+        def fake_request(url,method='GET',payload=None,timeout=90):
+            if method=='POST':
+                self.assertEqual(payload['model'],'google/veo-3.1-lite:free')
+                self.assertEqual(payload['duration'],8)
+                return {'id':'gen-vid-1789493115-a1B2c3D4e5F6g7H8i9J0',
+                        'polling_url':'https://eu.openrouter.ai/api/v1/videos/gen-vid-1789493115-a1B2c3D4e5F6g7H8i9J0',
+                        'status':'pending'}
+            return {'status':'completed','progress':100,'urls':['https://openrouter.ai/generated/video.mp4?sig=test']}
+        server.openrouter_request=fake_request
         try:
+            status,job=self.call('video-student','/api/video-create',{
+                'topic':'Клиент пен сервер','subject':'Желілік бағдарламалау','audience':'Студенттер',
+                'goal':'Сұрау мен жауаптың бағытын түсіндіру','style':'Оқу анимациясы',
+                'language':'Қазақша','source':'all','duration':8})
+            self.assertEqual(status,202)
+            status,job_state=self.call('video-student','/api/video-job/'+job['id'])
+            self.assertEqual(status,200)
+            self.assertEqual(job_state['status'],'completed')
+            self.assertEqual(job_state['download_url'],'/api/video-file/'+job['id'])
+            self.assertEqual(self.register('another','another@student.edu')[0],201)
+            self.assertEqual(self.call('another','/api/video-job/'+job['id'])[0],404)
             with server.db() as c:
-                result=server.video_story(c,{'topic':'SmartEdu','duration':2,'author':'Student'})
-            self.assertEqual(len(result['scenes']),7)
-            self.assertEqual(result['duration'],2)
-            self.assertTrue(all(scene['narration'] for scene in result['scenes']))
+                row=c.execute('SELECT account_id,status FROM video_jobs WHERE id=?',(job['id'],)).fetchone()
+                self.assertEqual(row['status'],'completed')
+                self.assertIsNotNone(c.execute('PRAGMA foreign_key_list(video_jobs)').fetchone())
+        finally:
+            server.ai,server.openrouter_request=old_ai,old_request
+
+    def test_video_questionnaire_asset_is_served(self):
+        with urllib.request.urlopen(self.base+'/video-ui.js',timeout=5) as response:
+            self.assertEqual(response.status,200)
+            source=response.read().decode('utf-8')
+        self.assertIn('window.videoStudio',source)
+        self.assertIn('Сұраныс бойынша видео жасау',source)
+
+    def test_video_creator_explains_missing_private_api_key(self):
+        self.assertEqual(self.register('video-student','video@student.edu')[0],201)
+        old_ai=server.ai;names=('VIDEO_API_KEY','OPENROUTER_API_KEY','LLM_API_KEY')
+        old_env={name:os.environ.get(name) for name in names}
+        server.ai=lambda *args:'A short educational video prompt.'
+        for name in names:os.environ.pop(name,None)
+        try:
+            status,result=self.call('video-student','/api/video-create',{
+                'topic':'Client and server','subject':'Networking','audience':'Students',
+                'goal':'Understand the request flow','style':'Simple animation',
+                'language':'English','source':'all','duration':8})
+            self.assertEqual(status,502)
+            self.assertIn('SmartEdu/.env',result['error'])
         finally:
             server.ai=old_ai
+            for name,value in old_env.items():
+                if value is None:os.environ.pop(name,None)
+                else:os.environ[name]=value
 
     def test_schema_initialization_is_repeatable(self):
         server.init()
