@@ -2,20 +2,19 @@
 
 window.videoStudio = function () {
   const view = document.getElementById('view');
-  view.innerHTML = '<h1>Сұрақтарға жауап беріп, видео жасаңыз</h1>' +
-    '<p class="lead">Тақырып пен оқу мақсатын таңдаңыз. ЖИ оқу көріністерін дайындап, платформа дайын видеоны осы бетте көрсетеді.</p>' +
+  view.innerHTML = '<h1>Создайте учебное видео по своей теме</h1>' +
+    '<p class="lead">Укажите тему и цель урока. SmartEdu подберёт материалы и соберёт готовое видео с разъяснениями.</p>' +
     '<div class="panel"><form id="aiVideoForm">' +
-    '<label>Видео тақырыбы<input name="topic" maxlength="180" required placeholder="Мысалы: Клиент пен сервер қалай байланысады?"></label>' +
-    '<div class="split"><label>Пән<input name="subject" maxlength="120" value="Желілік бағдарламалау" required></label>' +
-    '<label>Кімге арналған?<select name="audience"><option>Мектеп оқушылары</option><option>Бастауыш курс студенттері</option><option>Орта деңгейдегі студенттер</option><option>Жалпы аудитория</option></select></label>' +
-    '<label>Нені үйрену керек?<textarea name="goal" maxlength="500" required placeholder="Видео соңында оқушы не түсінуі керек?"></textarea></label>' +
-    '<label>Көркемдеу мәнері<select name="style"><option>Түсінікті оқу анимациясы</option><option>Қарапайым сызбалар мен инфографика</option><option>Ғылыми деректі фильм мәнері</option><option>Жеңіл әрі көңілді мультфильм</option></select></label>' +
-    '<label>Видео тілі<select name="language"><option>Русский</option><option>Қазақша</option><option>Русский и казахский</option></select></label>' +
-    '<label>Оқу дереккөзі<select name="source"><option value="all">Кітапханадағы материалдар</option>' +
+    '<label>Тема видео<input name="topic" maxlength="180" required placeholder="Например: Как связаны клиент и сервер?"></label>' +
+    '<div class="split">' +
+    '<label>Что нужно понять?<textarea name="goal" maxlength="500" required placeholder="Что студент должен усвоить после видео?"></textarea></label>' +
+    '<label>Стиль видео<select name="style"><option>Понятная учебная анимация</option><option>Схемы и инфографика</option><option>Научно-популярный стиль</option><option>Лёгкий мультфильм</option></select></label>' +
+    '<label>Язык видео<select name="language"><option value="Русский">Русский</option><option value="Қазақша">Қазақский</option><option value="Русский и казахский">Русский и казахский</option></select></label>' +
+    '<label>Учебный источник<select name="source"><option value="all">Все материалы библиотеки</option>' +
     (state.books || []).map(book => '<option value="' + esc(book.id) + '">' + esc(book.title) + '</option>').join('') +
-    '</select></label><label>Ұзақтығы әр көрініс үшін<select name="duration"><option value="4">4 секунд · барлығы 24 секунд</option><option value="6">6 секунд · барлығы 36 секунд</option><option value="8" selected>8 секунд · барлығы 48 секунд</option></select></label></div>' +
-    '<p class="small">Дайын оқу видеосы браузерде жасалады. Видео сервисінің қолжетімділігіне тәуелді емес.</p>' +
-    '<p class="error" role="alert"></p><button class="btn" type="submit">Сұраныс бойынша видео жасау →</button></form></div>' +
+    '</select></label><label>Время на одну сцену<select name="duration"><option value="8">8 секунд · видео около 48 секунд</option><option value="12">12 секунд · видео около 72 секунд</option><option value="16" selected>16 секунд · видео около 96 секунд</option></select></label></div>' +
+    '<p class="small">Видео собирается здесь из учебных сцен и найденных источников.</p>' +
+    '<p class="error" role="alert"></p><button class="btn" type="submit">Создать видео →</button></form></div>' +
     '<div id="aiVideoResult" aria-live="polite"></div>';
   document.getElementById('aiVideoForm').addEventListener('submit', createRequestedVideo);
 };
@@ -31,20 +30,42 @@ async function createRequestedVideo(event) {
   values.duration = Number(values.duration);
   try {
     const result = document.getElementById('aiVideoResult');
-    result.innerHTML = '<div class="panel"><h2>Видео жасалып жатыр</h2><p id="aiVideoStatus" role="status">ЖИ сабақ көріністерін дайындауда…</p><canvas id="lessonCanvas" width="1280" height="720" style="display:block;width:100%;height:auto;border-radius:12px;background:#102844"></canvas></div>';
+    result.innerHTML = '<div class="panel"><h2>Создаю видео</h2><p id="aiVideoStatus" role="status">Ищу учебные источники и готовлю сцены…</p><canvas id="lessonCanvas" width="1280" height="720" style="display:block;width:100%;height:auto;border-radius:12px;background:#102844"></canvas></div>';
     const canvas = document.getElementById('lessonCanvas');
     const stopWaiting = animatePreparation(canvas, values.language);
     let story;
     try { story = await api('video-storyboard', values); } finally { stopWaiting(); }
-    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw Error('Бұл браузер видео жасауды қолдамайды. Chrome немесе Edge браузерінің соңғы нұсқасын ашыңыз.');
+    const sourceStatus=document.getElementById('aiVideoStatus');
+    if(sourceStatus)sourceStatus.textContent='Фрагментов из файлов: '+story.library_matches+' · статей Wikipedia: '+story.web_matches+' · собираю видео…';
+    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw Error('Этот браузер не поддерживает запись видео. Откройте проект в актуальном Chrome или Edge.');
     const blob = await renderLessonVideo(canvas, story.scenes, values.duration, message => {
       const status = document.getElementById('aiVideoStatus');
       if (status) status.textContent = message;
     });
     const url = URL.createObjectURL(blob);
-    result.innerHTML = '<div class="panel"><h2>Оқу видеосы дайын</h2><video class="generated-video" controls playsinline autoplay src="' + url + '"></video>' +
-      '<a class="btn" href="' + url + '" download="smartedu-lesson.webm">Видеоны жүктеу ↓</a><p class="small">' +
-      (story.mode === 'ai' ? 'ЖИ дайындаған' : 'Дайын оқу үлгісі негізіндегі') + ' көріністер · ' + story.scenes.length + ' көрініс · WebM</p></div>';
+    result.innerHTML = '<div class="panel"><h2>Видео готово</h2><video class="generated-video" controls playsinline autoplay src="' + url + '"></video>' +
+      '<a class="btn" href="' + url + '" download="smartedu-lesson.webm">Скачать видео ↓</a><p class="small">' +
+      (story.mode === 'ai' ? 'Текст подготовлен ИИ' : 'ИИ сейчас недоступен · сцены собраны по найденным источникам') + ' · ' + story.scenes.length + ' сцен · WebM</p><div class="video-sources"></div></div>';
+    const sourceBox = result.querySelector('.video-sources');
+    const sourceTitle = document.createElement('b');
+    sourceTitle.textContent = 'Источники';
+    sourceBox.append(sourceTitle);
+    if (story.sources && story.sources.length) {
+      const list = document.createElement('ul');
+      story.sources.forEach(source => {
+        const item=document.createElement('li');
+        if(source.kind==='web' && /^https:\/\/([a-z]{2})\.wikipedia\.org\//.test(source.url||'')){
+          const link=document.createElement('a');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=source.title+' · Wikipedia';item.append(link);
+        }else item.textContent=source.title+(source.page?' · стр. '+source.page:'');
+        list.append(item);
+      });
+      sourceBox.append(list);
+    } else {
+      const note=document.createElement('p'); note.textContent='Подходящие источники не найдены.'; sourceBox.append(note);
+    }
+    if(!story.library_matches){
+      const note=document.createElement('p');note.textContent='В библиотеке не найден подходящий текст. Выберите конкретный файл. PDF со сканированными страницами без текстового слоя прочитать нельзя.';sourceBox.append(note);
+    }
     const video = result.querySelector('video');
     video.muted = true;
     video.play().catch(() => {});
@@ -58,7 +79,7 @@ async function createRequestedVideo(event) {
 function animatePreparation(canvas, language) {
   const ctx = canvas.getContext('2d'), started = performance.now();
   let active = true, frameId = 0;
-  const label = language === 'Қазақша' ? 'Сабақ көріністері дайындалып жатыр…' : 'Готовим сцены урока…';
+  const label = language === 'Қазақша' ? 'Сабақ көріністері дайындалып жатыр…' : language === 'Русский и казахский' ? 'Готовим сцены / Сахналарды дайындаймыз…' : 'Готовим сцены урока…';
   const frame = now => {
     if (!active) return;
     const t = (now - started) / 1000, w = canvas.width, h = canvas.height;
@@ -94,8 +115,8 @@ function renderLessonVideo(canvas, scenes, secondsPerScene, progress) {
         const elapsed = (performance.now() - start) / 1000;
         const index = Math.min(scenes.length - 1, Math.floor(elapsed / Number(secondsPerScene || 4)));
         const scene = scenes[index];
-        drawLessonFrame(ctx, canvas.width, canvas.height, scene, index, elapsed);
-        progress('Видео кадрлары жазылуда · ' + Math.min(99, Math.round(elapsed / total * 100)) + '%');
+        drawLessonFrame(ctx, canvas.width, canvas.height, scene, index, elapsed, Number(secondsPerScene || 12));
+        progress('Записываю кадры видео · ' + Math.min(99, Math.round(elapsed / total * 100)) + '%');
         if (elapsed >= total) { recorder.stop(); stream.getTracks().forEach(track => track.stop()); finished.then(resolve, reject); }
         else requestAnimationFrame(frame);
       } catch (error) { if (recorder.state !== 'inactive') recorder.stop(); reject(error); }
@@ -104,23 +125,23 @@ function renderLessonVideo(canvas, scenes, secondsPerScene, progress) {
   });
 }
 
-function drawLessonFrame(ctx, width, height, scene, index, time) {
+function drawLessonFrame(ctx, width, height, scene, index, time, sceneDuration) {
   const gradient = ctx.createLinearGradient(0, 0, width, height);
   gradient.addColorStop(0, '#102844'); gradient.addColorStop(1, '#185a72');
   ctx.fillStyle = gradient; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = 'rgba(91,210,191,.12)';
   for (let n = 0; n < 7; n++) { const x = ((n * 193 + time * (20 + n * 3)) % (width + 100)) - 50; ctx.beginPath(); ctx.arc(x, 120 + n * 95, 22 + n * 3, 0, Math.PI * 2); ctx.fill(); }
   ctx.fillStyle = '#65d6c1'; ctx.font = 'bold 26px Arial'; ctx.fillText('SMARTEDU  ·  ' + String(index + 1).padStart(2,'0'), 76, 82);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 48px Arial'; wrapCanvasText(ctx, scene.title, 76, 190, width - 152, 58, 2);
-  ctx.fillStyle = '#dcebf4'; ctx.font = '30px Arial'; wrapCanvasText(ctx, scene.text, 80, 350, width - 160, 44, 4);
-  const centers = [width * .22, width * .5, width * .78], y = 520;
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 44px Arial'; wrapCanvasText(ctx, scene.title, 76, 175, width - 152, 54, 2);
+  ctx.fillStyle = '#dcebf4'; ctx.font = '26px Arial'; wrapCanvasText(ctx, scene.text, 80, 270, width - 160, 34, 8);
+  const centers = [width * .22, width * .5, width * .78], y = 555;
   ctx.strokeStyle = 'rgba(210,240,248,.58)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(centers[0], y); ctx.lineTo(centers[2], y); ctx.stroke();
   centers.forEach((x, i) => { const active = i === index % centers.length; ctx.beginPath(); ctx.arc(x, y, active ? 29 + Math.sin(time * 4) * 5 : 22, 0, Math.PI * 2); ctx.fillStyle = active ? '#65d6c1' : '#dcebf4'; ctx.fill(); ctx.fillStyle = '#102844'; ctx.font = 'bold 20px Arial'; ctx.textAlign = 'center'; ctx.fillText(String(i + 1), x, y + 7); });
   const packetX = centers[0] + ((time * 150) % (centers[2] - centers[0]));
   ctx.beginPath(); ctx.arc(packetX, y, 12, 0, Math.PI * 2); ctx.fillStyle = '#ffd166'; ctx.fill(); ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(76, 590, width - 152, 7);
-  ctx.fillStyle = '#65d6c1'; ctx.fillRect(76, 590, (width - 152) * ((index + Math.min(1, (time % 4) / 4)) / 6), 7);
-  ctx.fillStyle = '#a8bdcc'; ctx.font = '20px Arial'; ctx.fillText(scene.visual, 80, 650);
+  ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(76, 635, width - 152, 7);
+  ctx.fillStyle = '#65d6c1'; ctx.fillRect(76, 635, (width - 152) * ((index + Math.min(1, (time % sceneDuration) / sceneDuration)) / 6), 7);
+  ctx.fillStyle = '#a8bdcc'; ctx.font = '20px Arial'; ctx.fillText(scene.visual, 80, 685);
 }
 
 function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {

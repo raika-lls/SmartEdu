@@ -111,9 +111,10 @@ class SmartEduSmokeTests(unittest.TestCase):
 
     def test_student_can_generate_video_scenes_for_local_webm_renderer(self):
         self.assertEqual(self.register('video-student','video@student.edu')[0],201)
-        old_ai=server.ai
-        scenes={'scenes':[{'title':f'Көрініс {i+1}','text':f'{i+1}-кезең: клиент серверге сұрау жібереді.','visual':'Сұрау сызбасы'} for i in range(6)]}
+        old_ai,old_web=server.ai,server.web_materials
+        scenes={'scenes':[{'title':f'Көрініс {i+1}','text':f'{i+1}-кезең: клиент серверге сұрау жібереді. Сервер сұрауды тексеріп, өңдейді. Мысал үшін браузерде веб-сайтты ашып, нәтижесінде жауапты экранда көреміз. Осы әрекеттің мақсатын және әр қадамның рөлін түсіндіріңіз.','visual':'Сұрау сызбасы'} for i in range(6)]}
         server.ai=lambda *args,**kwargs:json.dumps(scenes,ensure_ascii=False)
+        server.web_materials=lambda *args:[]
         try:
             status,result=self.call('video-student','/api/video-storyboard',{
                 'topic':'Клиент пен сервер','subject':'Информатика','goal':'Сұраудың жолын түсіну.',
@@ -124,23 +125,54 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(result['scenes'][0]['title'],'Көрініс 1')
         finally:
             server.ai=old_ai
+            server.web_materials=old_web
 
     def test_russian_and_mixed_language_video_fallbacks_are_readable(self):
-        old_ai=server.ai
+        old_ai,old_web=server.ai,server.web_materials
         server.ai=lambda *args,**kwargs:''
+        server.web_materials=lambda *args:[]
         try:
             with server.db() as c:
                 russian=server.video_storyboard(c,{'topic':'Как работает клиент и сервер?','subject':'Информатика',
-                    'goal':'Понять путь запроса.','language':'Орысша','source':'all'})
+                    'goal':'Понять путь запроса.','language':'Русский','source':'all'})
                 mixed=server.video_storyboard(c,{'topic':'Клиент пен сервер как работают?','subject':'Информатика',
                     'goal':'Понять путь запроса / сұрау жолын түсіну','language':'Русский и казахский','source':'all'})
             self.assertEqual(len(russian['scenes']),6)
             self.assertIn('Сегодня разберём',russian['scenes'][0]['text'])
             self.assertIn('Тема урока',russian['scenes'][0]['title'])
-            self.assertIn('Бүгінгі тақырып',mixed['scenes'][0]['text'])
+            self.assertIn('Бүгін',mixed['scenes'][0]['text'])
             self.assertEqual(len({scene['text'] for scene in russian['scenes']}),6)
         finally:
             server.ai=old_ai
+            server.web_materials=old_web
+
+    def test_search_connects_common_russian_and_kazakh_terms(self):
+        self.assertTrue(server.terms('запрос') & server.terms('сұраныс'))
+        self.assertTrue(server.terms('ответ') & server.terms('жауап'))
+
+    def test_video_prompt_includes_selected_uploaded_file_and_returns_its_source(self):
+        account=self.register('material-student','material@student.edu')
+        self.assertEqual(account[0],201)
+        with server.db() as c:
+            account_id=c.execute('SELECT id FROM accounts WHERE email=?',('material@student.edu',)).fetchone()['id']
+            page='Учебный факт: квантовый профиль ZXQ передаёт данные только после проверки контрольной суммы. Это специальная строка для проверки чтения загруженного файла.'
+            c.execute('INSERT INTO files(id,title,kind,filename,pages,body,mime,owner_id) VALUES(?,?,?,?,?,?,?,?)',
+              ('file-proof','Тестовый материал','Лекция','proof.txt',json.dumps([page],ensure_ascii=False),page.encode(),'text/plain',account_id))
+        old_ai,old_web=server.ai,server.web_materials
+        captured={}
+        scenes={'scenes':[{'title':f'Сцена {i+1}','text':('Подробное объяснение с примером. '*8).strip(),'visual':'Проверка данных'} for i in range(6)]}
+        def fake_ai(prompt,*args,**kwargs):captured['prompt']=prompt;return json.dumps(scenes,ensure_ascii=False)
+        server.ai=fake_ai;server.web_materials=lambda *args:[{'kind':'web','title':'Длинная публичная статья','text':'Публичная статья содержит общий учебный текст. '*300,'url':'https://ru.wikipedia.org/wiki/Test'}]
+        try:
+            with server.db() as c:
+                result=server.video_storyboard(c,{'topic':'квантовый профиль ZXQ','goal':'Проверить контрольную сумму','source':'file-proof','language':'Орысша'})
+            self.assertIn('специальная строка для проверки чтения загруженного файла',captured['prompt'])
+            web_prompt=captured['prompt'].split('Public web reference extracts (maximum 1800 characters):\n',1)[1]
+            self.assertEqual(len(web_prompt),1800)
+            self.assertEqual(result['sources'][0]['title'],'Тестовый материал')
+            self.assertEqual(result['library_matches'],1)
+        finally:
+            server.ai,server.web_materials=old_ai,old_web
 
     def test_orders_of_work_are_saved_for_each_user_and_fk_enforced(self):
         self.assertEqual(self.login_teacher()[0],200)
@@ -220,7 +252,7 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(response.status,200)
             source=response.read().decode('utf-8')
         self.assertIn('window.videoStudio',source)
-        self.assertIn('Сұраныс бойынша видео жасау',source)
+        self.assertIn('Создать видео',source)
 
     def test_video_creator_explains_missing_private_api_key(self):
         self.assertEqual(self.register('video-student','video@student.edu')[0],201)
