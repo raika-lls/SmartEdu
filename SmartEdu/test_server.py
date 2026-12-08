@@ -112,7 +112,7 @@ class SmartEduSmokeTests(unittest.TestCase):
     def test_student_can_generate_video_scenes_for_local_webm_renderer(self):
         self.assertEqual(self.register('video-student','video@student.edu')[0],201)
         old_ai=server.ai
-        scenes={'scenes':[{'title':f'Көрініс {i+1}','text':'Клиент серверге сұрау жібереді.','visual':'Сұрау сызбасы'} for i in range(6)]}
+        scenes={'scenes':[{'title':f'Көрініс {i+1}','text':f'{i+1}-кезең: клиент серверге сұрау жібереді.','visual':'Сұрау сызбасы'} for i in range(6)]}
         server.ai=lambda *args,**kwargs:json.dumps(scenes,ensure_ascii=False)
         try:
             status,result=self.call('video-student','/api/video-storyboard',{
@@ -122,6 +122,23 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(len(result['scenes']),6)
             self.assertEqual(result['mode'],'ai')
             self.assertEqual(result['scenes'][0]['title'],'Көрініс 1')
+        finally:
+            server.ai=old_ai
+
+    def test_russian_and_mixed_language_video_fallbacks_are_readable(self):
+        old_ai=server.ai
+        server.ai=lambda *args,**kwargs:''
+        try:
+            with server.db() as c:
+                russian=server.video_storyboard(c,{'topic':'Как работает клиент и сервер?','subject':'Информатика',
+                    'goal':'Понять путь запроса.','language':'Орысша','source':'all'})
+                mixed=server.video_storyboard(c,{'topic':'Клиент пен сервер как работают?','subject':'Информатика',
+                    'goal':'Понять путь запроса / сұрау жолын түсіну','language':'Русский и казахский','source':'all'})
+            self.assertEqual(len(russian['scenes']),6)
+            self.assertIn('Сегодня разберём',russian['scenes'][0]['text'])
+            self.assertIn('Тема урока',russian['scenes'][0]['title'])
+            self.assertIn('Бүгінгі тақырып',mixed['scenes'][0]['text'])
+            self.assertEqual(len({scene['text'] for scene in russian['scenes']}),6)
         finally:
             server.ai=old_ai
 
