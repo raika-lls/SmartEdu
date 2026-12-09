@@ -1,2 +1,2 @@
-Онлайн нұсқаны ашыңыз: https://raika-lls.github.io/PlantMeet/
+Онлайн нұсқаны ашыңыз: https://raika-lls.github.io/SmartEdu/
 Жергілікті демоны іске қосу: SmartEdu.cmd

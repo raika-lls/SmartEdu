@@ -1,4 +1,5 @@
 """Smoke tests for registration, persisted sessions, roles, and SQLite links."""
+import time
 import http.cookiejar
 import http.client
 import json
@@ -215,6 +216,25 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(participants[0]['response'],'A browser sends a request.')
             self.assertEqual({row['table'] for row in c.execute('PRAGMA foreign_key_list(meeting_participants)')},{'meetings','accounts'})
 
+    def test_teacher_can_schedule_start_and_cancel_meetings(self):
+        self.assertEqual(self.login_teacher()[0],200)
+        later=time.time()+3*3600
+        self.assertEqual(self.call('teacher','/api/meeting/open',{'title':'Planned','minutes':40,'prompt':'Example?','starts_at':later})[0],200)
+        self.assertEqual(self.call('teacher','/api/meeting/open',{'title':'Past','minutes':40,'prompt':'Example?','starts_at':time.time()-3600})[0],400)
+        self.assertEqual(self.register('student','planned@school.edu','student','Student')[0],201)
+        meeting=self.call('student','/api/state')[1]['meetings'][0]
+        self.assertTrue(meeting['scheduled'])
+        self.assertEqual(self.call('student','/api/meeting/pulse',{'id':meeting['id']})[0],400)
+        self.assertEqual(self.call('student','/api/meeting/start',{'id':meeting['id']})[0],400)
+        self.assertEqual(self.call('teacher','/api/meeting/start',{'id':meeting['id']})[0],200)
+        self.assertFalse(self.call('student','/api/state')[1]['meetings'][0]['scheduled'])
+        self.assertEqual(self.call('student','/api/meeting/pulse',{'id':meeting['id']})[0],200)
+        self.assertEqual(self.call('teacher','/api/meeting/cancel',{'id':meeting['id']})[0],400)
+        self.assertEqual(self.call('teacher','/api/meeting/open',{'title':'Spare','minutes':40,'prompt':'Q?','starts_at':later})[0],200)
+        spare=[m for m in self.call('teacher','/api/state')[1]['meetings'] if m['title']=='Spare'][0]
+        self.assertEqual(self.call('teacher','/api/meeting/cancel',{'id':spare['id']})[0],200)
+        self.assertNotIn('password_hash',self.call('teacher','/api/state')[1]['user'])
+
     def test_video_request_is_saved_to_account_and_can_be_polled(self):
         self.assertEqual(self.register('video-student','video@student.edu')[0],201)
         old_ai,old_request=server.ai,server.openrouter_request
@@ -252,7 +272,10 @@ class SmartEduSmokeTests(unittest.TestCase):
             self.assertEqual(response.status,200)
             source=response.read().decode('utf-8')
         self.assertIn('window.videoStudio',source)
-        self.assertIn('Создать видео',source)
+        self.assertIn('Видео жасау',source)
+        self.assertIn('drawPerson',source)
+        with urllib.request.urlopen(self.base+'/i18n.js',timeout=5) as response:
+            self.assertIn('Создать видео',response.read().decode('utf-8'))
 
     def test_video_creator_explains_missing_private_api_key(self):
         self.assertEqual(self.register('video-student','video@student.edu')[0],201)

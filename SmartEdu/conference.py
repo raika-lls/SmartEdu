@@ -3,6 +3,9 @@ import json
 import secrets
 import time
 
+# Students may enter a scheduled lesson this many seconds before it starts.
+EARLY_JOIN=10*60
+
 
 def install(c):
     c.execute("""CREATE TABLE IF NOT EXISTS meetings(
@@ -13,6 +16,8 @@ def install(c):
     columns={row['name'] for row in c.execute('PRAGMA table_info(meetings)')}
     if 'owner_id' not in columns:
         c.execute('ALTER TABLE meetings ADD COLUMN owner_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL')
+    if 'starts_at' not in columns:
+        c.execute('ALTER TABLE meetings ADD COLUMN starts_at REAL')
     c.execute('CREATE INDEX IF NOT EXISTS meetings_owner ON meetings(owner_id,id)')
     c.execute("""CREATE TABLE IF NOT EXISTS meeting_participants(
         meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
@@ -30,8 +35,10 @@ def snapshot(c,account_id=None,role='student'):
             FROM meetings m LEFT JOIN meeting_participants p ON p.meeting_id=m.id AND p.account_id=?
             ORDER BY m.id DESC''',(account_id,)).fetchall()
     result=[]
+    now=time.time()
     for row in meetings:
         item=dict(row)
+        item['scheduled']=bool(item['active'] and item.get('starts_at') and item['starts_at']-now>EARLY_JOIN)
         if role=='teacher':
             item['visits']=[dict(v) for v in c.execute('''SELECT p.account_id AS student,a.name,p.seconds,p.response,p.score,p.note
                 FROM meeting_participants p JOIN accounts a ON a.id=p.account_id
@@ -45,7 +52,7 @@ def snapshot(c,account_id=None,role='student'):
 
 
 def activity(c,action,b,role,ai,account_id=None):
-    if action in ('open','end','edit') and role!='teacher':
+    if action in ('open','end','edit','cancel','start') and role!='teacher':
         raise ValueError('Бұл әрекет оқытушыға қолжетімді.')
     if action in ('pulse','answer','leave') and role!='student':
         raise ValueError('Бұл әрекет студентке қолжетімді.')
@@ -55,8 +62,17 @@ def activity(c,action,b,role,ai,account_id=None):
         minutes=int(b.get('minutes',0))
         if not title or not prompt or not 1<=minutes<=180:
             raise ValueError('Сабақ атауын, ұзақтығын және сұрақты енгізіңіз.')
-        c.execute('INSERT INTO meetings(title,room,minutes,prompt,active,owner_id) VALUES(?,?,?,?,1,?)',
-                  (title,'SmartEdu'+secrets.token_hex(16),minutes,prompt,account_id))
+        starts_at=b.get('starts_at')
+        if starts_at in (None,''):
+            starts_at=None
+        else:
+            if type(starts_at) not in (int,float):
+                raise ValueError('Сабақ уақытын тексеріңіз.')
+            starts_at=float(starts_at)
+            if starts_at<time.time()-5*60 or starts_at>time.time()+366*24*3600:
+                raise ValueError('Сабақ уақыты өткен немесе тым алыс.')
+        c.execute('INSERT INTO meetings(title,room,minutes,prompt,active,owner_id,starts_at) VALUES(?,?,?,?,1,?,?)',
+                  (title,'SmartEdu'+secrets.token_hex(16),minutes,prompt,account_id,starts_at))
         return
     m=c.execute('SELECT * FROM meetings WHERE id=?',(b.get('id'),)).fetchone()
     if not m:
@@ -76,6 +92,16 @@ def activity(c,action,b,role,ai,account_id=None):
     if not m['active']:
         raise ValueError('Сабақ аяқталды.')
     now=time.time()
+    if action=='cancel':
+        if c.execute('SELECT 1 FROM meeting_participants WHERE meeting_id=?',(m['id'],)).fetchone():
+            raise ValueError('Қатысушылар бар сабақты өшіруге болмайды. Сабақты аяқтаңыз.')
+        c.execute('DELETE FROM meetings WHERE id=?',(m['id'],))
+        return
+    if action=='start':
+        c.execute('UPDATE meetings SET starts_at=NULL WHERE id=?',(m['id'],))
+        return
+    if action=='pulse' and m['starts_at'] and m['starts_at']-now>EARLY_JOIN:
+        raise ValueError('Сабақ әлі басталған жоқ. Белгіленген уақытта кіріңіз.')
     if action in ('pulse','leave'):
         participant=c.execute('SELECT * FROM meeting_participants WHERE meeting_id=? AND account_id=?',
                               (m['id'],account_id)).fetchone()

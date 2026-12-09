@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS meetings (
     response TEXT NOT NULL DEFAULT '',
     score INTEGER,
     note TEXT NOT NULL DEFAULT '',
-    owner_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL
+    owner_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    starts_at REAL -- scheduled start (Unix time); NULL = open now
 );
 CREATE INDEX IF NOT EXISTS meetings_owner ON meetings(owner_id, id);
 

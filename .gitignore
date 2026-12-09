@@ -8,6 +8,7 @@ finalize-update.mjs
 __pycache__/
 *.sqlite
 SmartEdu/.env
+SmartEdu/generated/
 SmartEdu/model/*
 !SmartEdu/model/*.cmd
 !SmartEdu/model/README.md
